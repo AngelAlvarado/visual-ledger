@@ -437,59 +437,85 @@ NOISE = re.compile(r"<(system-reminder|ide_opened_file|ide_selection|local-comma
 
 
 def session_turns(session_id, conv, limit=60):
-    """Read turns straight out of the session transcript.
+    """Read turns straight out of the session transcript, incrementally.
 
-    Nothing is duplicated into the repo: the .jsonl is the record, it is already
-    mounted, and it keeps growing while the session runs. Numbering is by
-    position from the start, which is stable because the file is append-only --
-    a claim's `turn: T7` keeps pointing at the same reply forever.
+    Nothing is duplicated into the repo: the .jsonl is the record, it is
+    already mounted, and it keeps growing while the session runs. Numbering
+    is by position from the start, which is stable because the file is
+    append-only -- a claim's `turn: T7` keeps pointing at the same reply.
 
-    Parsing a 17MB transcript on every render would be slow, so the extracted
-    turns are cached beside the ledger and reused until the file changes.
+    THE CACHE USED TO KEY ON SIZE AND MTIME, which meant it missed on every
+    single render of a LIVE session: the transcript is being appended to the
+    whole time. Each repaint then re-parsed the entire file, and the panel
+    repaints on every write to ledger.md. On a 66MB transcript that is
+    seconds of CPU and a lot of allocation per keystroke-ish event -- a
+    python process was found pinning a core at 14.5GB RSS, which is what
+    "the extension keeps breaking VS Code and Claude" actually was.
+
+    Append-only means the work is incremental: remember the byte offset and
+    the turn count, then parse only what is new. A render during an active
+    session now costs the size of the last few replies rather than the size
+    of the conversation.
     """
     src = SESSION_DIR / f"{session_id}.jsonl"
     if not src.exists():
         return []
-    st = src.stat()
+    size = src.stat().st_size
     cache = conv / ".turns-cache.json"
-    key = f"{session_id}:{st.st_size}:{int(st.st_mtime)}:{limit}"
+
+    turns, start, counted = [], 0, 0
     try:
         blob = json.loads(cache.read_text())
-        if blob.get("key") == key:
-            return blob["turns"]
+        if (blob.get("session") == session_id and blob.get("limit") == limit
+                and isinstance(blob.get("offset"), int)
+                and blob["offset"] <= size):
+            if blob["offset"] == size:
+                return blob["turns"]            # nothing new
+            turns = blob["turns"]
+            start = blob["offset"]
+            counted = blob.get("counted", len(turns))
     except Exception:
-        pass
+        pass                                     # unreadable or old format: full pass
 
-    turns = []
-    with src.open() as fh:
-        for line in fh:
-            try:
-                d = json.loads(line)
-            except Exception:
-                continue
-            kind = d.get("type")
-            if kind not in ("assistant", "user"):
-                continue
-            msg = d.get("message") or {}
-            content = msg.get("content")
-            text = ""
-            if kind == "assistant" and isinstance(content, list):
-                text = "\n\n".join(b.get("text", "") for b in content
-                                    if isinstance(b, dict) and b.get("type") == "text")
-            elif kind == "user" and isinstance(content, str):
-                text = content
-            if not text.strip():
-                continue
-            text = NOISE.sub("", text).strip()
-            if not text:
-                continue
-            turns.append({"id": f"T{len(turns) + 1}",
-                          "author": "claude" if kind == "assistant" else "angel",
-                          "at": (d.get("timestamp") or "")[:19],
-                          "title": "", "text": text})
-    turns = turns[-limit:] if limit else turns
+    with src.open("rb") as fh:
+        fh.seek(start)
+        data = fh.read()
+    # A partial last line is normal mid-write; leave it for the next render
+    # rather than parsing half a JSON object.
+    nl = data.rfind(b"\n")
+    consumed = start + (nl + 1 if nl >= 0 else 0)
+    for line in data[:nl + 1].decode("utf-8", "ignore").splitlines() if nl >= 0 else []:
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        kind = d.get("type")
+        if kind not in ("assistant", "user"):
+            continue
+        msg = d.get("message") or {}
+        content = msg.get("content")
+        text = ""
+        if kind == "assistant" and isinstance(content, list):
+            text = "\n\n".join(b.get("text", "") for b in content
+                                if isinstance(b, dict) and b.get("type") == "text")
+        elif kind == "user" and isinstance(content, str):
+            text = content
+        if not text.strip():
+            continue
+        text = NOISE.sub("", text).strip()
+        if not text:
+            continue
+        counted += 1
+        turns.append({"id": f"T{counted}",
+                      "author": "claude" if kind == "assistant" else "angel",
+                      "at": (d.get("timestamp") or "")[:19],
+                      "title": "", "text": text})
+    if limit:
+        turns = turns[-limit:]
     try:
-        cache.write_text(json.dumps({"key": key, "turns": turns}))
+        cache.write_text(json.dumps({"session": session_id, "limit": limit,
+                                     "offset": consumed, "counted": counted,
+                                     "turns": turns}))
     except Exception:
         pass
     return turns
