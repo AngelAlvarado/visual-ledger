@@ -18,7 +18,7 @@
 const vscode = require("vscode");
 const fs = require("fs");
 const path = require("path");
-const { execFileSync: _execFileSync } = require("child_process");
+const { execFile: _execFile, execFileSync: _execFileSync } = require("child_process");
 const dictation = require("./dictation");
 
 /** Run ledger.py, always telling it which project it is working on.
@@ -31,13 +31,41 @@ const dictation = require("./dictation");
  *
  *  The extension is the one component that reliably knows the workspace, so
  *  it is the one that has to say. */
-function execFileSync(cmd, args, opts) {
+function runOpts(opts) {
   const root = workspaceRoot();
-  return _execFileSync(cmd, args, {
+  return {
     cwd: root,
+    timeout: 20000,
     ...opts,
     env: { ...process.env, LEDGER_ROOT: process.env.LEDGER_ROOT || root },
+  };
+}
+
+/** Run ledger.py WITHOUT blocking.
+ *
+ *  This used to be execFileSync, and that was the bug behind "the extension
+ *  keeps breaking VS Code and Claude". The extension host is a single thread
+ *  shared by every extension in the window, so a synchronous child process
+ *  freezes all of them -- the Claude panel included. A render measured 0.55s
+ *  and the panel repaints on every write to ledger.md, so Claude writing a
+ *  run of claims froze the editor once per claim.
+ *
+ *  Nothing here needs to be synchronous; it only ever was because that was
+ *  less code. */
+function run(cmd, args, opts) {
+  return new Promise((resolve, reject) => {
+    _execFile(cmd, args, runOpts(opts), (err, stdout, stderr) => {
+      if (err) { err.stdout = stdout; err.stderr = stderr; reject(err); }
+      else resolve(String(stdout || ""));
+    });
   });
+}
+
+/** The one remaining synchronous caller: existence probes at activation,
+ *  which are filesystem-only and cost microseconds. Kept separate so no
+ *  future caller reaches for it by accident. */
+function execFileSync(cmd, args, opts) {
+  return _execFileSync(cmd, args, runOpts(opts));
 }
 
 /** Resolved from the open workspace, not hardcoded, so the extension works in
@@ -141,21 +169,31 @@ async function requireScript() {
 /** Layout, straight from ledger.py so the panel and the renderer can never
  *  disagree about where ledgers are. Cached: this shells out. */
 let _layout = null;
-function layout() {
-  if (_layout) return _layout;
-  const fallback = { base: path.join(workspaceRoot(), ".claude", "ledgers"), mid: "" };
-  try {
-    const script = RENDER();
-    if (!script) return fallback;        // asked for elsewhere; do not shell out to ""
-    const out = execFileSync("python3", [script, "--config"],
-                                { encoding: "utf8", timeout: 5000 });
-    const d = JSON.parse(out);
-    _layout = { base: d.base, mid: d.mid || "" };
-  } catch (e) {
-    _layout = fallback;
-  }
-  return _layout;
+let _layoutWarm = null;
+
+function fallbackLayout() {
+  return { base: path.join(workspaceRoot(), ".claude", "ledgers"), mid: "" };
 }
+
+/** Ask ledger.py where ledgers live, once, off the hot path. Commands await
+ *  this; findLedgers() reads the cached answer so it can stay synchronous. */
+function ensureLayout() {
+  if (_layout) return Promise.resolve(_layout);
+  if (_layoutWarm) return _layoutWarm;
+  const script = RENDER();
+  if (!script) return Promise.resolve(fallbackLayout());
+  _layoutWarm = run("python3", [script, "--config"], { timeout: 8000 })
+    .then((out) => {
+      const d = JSON.parse(out);
+      _layout = { base: d.base, mid: d.mid || "" };
+      return _layout;
+    })
+    .catch(() => { _layout = fallbackLayout(); return _layout; })
+    .finally(() => { _layoutWarm = null; });
+  return _layoutWarm;
+}
+
+function layout() { return _layout || fallbackLayout(); }
 
 /** Ledgers live at a known depth, so read the directory levels directly.
  *  findFiles("**\/conversations/...") walked the whole workspace -- the repo
@@ -182,6 +220,7 @@ function findLedgers() {
 }
 
 async function pickLedger(placeHolder) {
+  await ensureLayout();          // without this the base stays the fallback
   const found = findLedgers();
   if (!found.length) {
     // A fresh workspace genuinely has none, and with the hooks off nothing
@@ -301,12 +340,13 @@ async function createLedger() {
   try {
     const args = [RENDER(), "--new", slug];
     if (sessionId) args.push(sessionId);
-    execFileSync("python3", args, { encoding: "utf8" });
+    await run("python3", args);
   } catch (err) {
     vscode.window.showErrorMessage(
       `Could not create the ledger: ${String(err.stderr || err.message).trim()}`);
     return null;
   }
+  await ensureLayout();
   const made = findLedgers().find((l) => l.slug === slug);
   if (made && !sessionId) {
     vscode.window.showInformationMessage(
@@ -432,7 +472,10 @@ function wirePanel(context, panel, conv, panels) {
   let busy = false;
   let missed = false;
 
-  const paint = (force) => {
+  let painting = false;
+  let repaintQueued = false;
+
+  const paint = async (force) => {
     const conv = panel.current;
     const sig = conv + "||" + signature(conv);
     if (!force && sig === painted) return;
@@ -444,20 +487,44 @@ function wirePanel(context, panel, conv, panels) {
       try { panel.webview.postMessage({ type: "stale", stale: true }); } catch (e) {}
       return;
     }
+    // Renders are no longer synchronous, so two can overlap. Coalesce:
+    // the second one only needs the final state, not its own pass.
+    if (painting) { repaintQueued = true; return; }
+    painting = true;
     painted = sig;
-    try { execFileSync("python3", [RENDER(), conv], { encoding: "utf8" }); }
-    catch (err) {
-      panel.webview.html = `<body style="font-family:sans-serif;padding:24px">
-        <h2>ledger.py failed</h2><pre>${String(err.stderr || err.message)
-          .replace(/[<&]/g, (c) => ({ "<": "&lt;", "&": "&amp;" }[c]))}</pre></body>`;
-      return;
+    try {
+      const script = RENDER();
+      if (!script) {
+        panel.webview.html = `<body style="font-family:sans-serif;padding:24px">
+          <h2>Cannot find ledger.py</h2>
+          <p>Set <code>claudeLedger.scriptPath</code> to it, or run
+          <b>Ledger: locate ledger.py</b>.</p></body>`;
+        return;
+      }
+      try {
+        // --no-check skips the node page-check, which is a development
+        // guard costing ~0.35s per render. Nobody reads its stderr from a
+        // webview repaint; it only ever made the editor stutter.
+        await run("python3", [script, conv, "--no-check"]);
+      } catch (err) {
+        panel.webview.html = `<body style="font-family:sans-serif;padding:24px">
+          <h2>ledger.py failed</h2><pre>${String(err.stderr || err.message)
+            .replace(/[<&]/g, (c) => ({ "<": "&lt;", "&": "&amp;" }[c]))}</pre></body>`;
+        return;
+      }
+      let html;
+      try { html = fs.readFileSync(path.join(conv, "index.html"), "utf8"); }
+      catch (e) { return; }
+      // Webviews have no network: strip the Google Fonts links rather than let
+      // them hang, and let the page fall back to the editor's own stack.
+      html = html.replace(/<link rel="(preconnect|stylesheet)"[^>]*>/g, "");
+      panel.webview.html = html;
+    } finally {
+      painting = false;
+      if (repaintQueued) { repaintQueued = false; paint(false); }
     }
-    let html = fs.readFileSync(path.join(conv, "index.html"), "utf8");
-    // Webviews have no network: strip the Google Fonts links rather than let
-    // them hang, and let the page fall back to the editor's own stack.
-    html = html.replace(/<link rel="(preconnect|stylesheet)"[^>]*>/g, "");
-    panel.webview.html = html;
   };
+
   panel.repaint = () => paint(true);
 
   panel.webview.onDidReceiveMessage((msg) => {
@@ -575,6 +642,9 @@ function wirePanel(context, panel, conv, panels) {
 
 function activate(context) {
   const panels = new Map();
+  // Warm the layout in the background so the first command does not wait on
+  // a child process, and nothing on the hot path ever shells out.
+  ensureLayout().catch(() => {});
   const ctrl = vscode.comments.createCommentController("claude-ledger", "Claim ledger");
   context.subscriptions.push(ctrl);
 
@@ -677,7 +747,7 @@ function activate(context) {
       let report = "";
       let needsForce = false;
       try {
-        report = execFileSync("python3", [script, "--rm", dir], { encoding: "utf8" });
+        report = await run("python3", [script, "--rm", dir]);
       } catch (err) {
         report = String(err.stdout || "") + String(err.stderr || "");
         needsForce = /--force/.test(report);
@@ -689,9 +759,8 @@ function activate(context) {
         "Delete");
       if (ok !== "Delete") return;
       try {
-        execFileSync("python3",
-          needsForce ? [script, "--rm", dir, "--force"] : [script, "--rm", dir],
-          { encoding: "utf8" });
+        await run("python3",
+          needsForce ? [script, "--rm", dir, "--force"] : [script, "--rm", dir]);
         vscode.window.showInformationMessage("Ledger deleted.");
         const panel = panels.get(path.dirname(dir));
         if (panel && panel.current === dir) panel.dispose();

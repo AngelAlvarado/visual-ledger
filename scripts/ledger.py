@@ -2024,7 +2024,7 @@ def serve(conv, author, port):
             print("\nstopped")
 
 
-def render(conv, author, served=False):
+def render(conv, author, served=False, check=True):
     lpath, cpath = conv / "ledger.md", conv / "comments.md"
     meta, claims = parse_ledger(lpath)
     comments = inline_images(parse_comments(cpath), conv)
@@ -2041,7 +2041,12 @@ def render(conv, author, served=False):
     out = conv / "index.html"
     out.write_text(build(meta, claims, comments, conv.name, disk_md, author, stamp,
                          siblings(conv), read_turns(meta, conv), str(conv.resolve())))
-    check_page(out)
+    # The page check spawns node and costs ~0.35s. It is a development
+    # guard, and the VS Code panel renders on every file change -- paying it
+    # there froze the editor rather than catching anything, because nobody
+    # reads stderr from a webview repaint.
+    if check:
+        check_page(out)
     return out, claims, comments
 
 
@@ -2347,10 +2352,11 @@ def main(argv):
                  "  ledger.py --new <prd>/<slug>    create a starter ledger\n"
                  "  ledger.py --where               show paths and find ledgers\n"
                  "  ledger.py --rm <prd>/<slug>     delete one (asks first)\n"
+                 "  ledger.py --no-check            skip the node page check\n"
                  "  ledger.py --serve               serve it on localhost")
     conv = resolve(args[0])
     author = args[1] if len(args) > 1 else "angel"
-    out, claims, comments = render(conv, author)
+    out, claims, comments = render(conv, author, check="--no-check" not in flags)
     kinds = ", ".join(f"{sum(1 for c in claims if c['kind']==k)} {k}"
                       for k in KINDS if any(c["kind"] == k for c in claims))
     print(f"wrote {out}\n  {len(claims)} claims ({kinds}), {len(comments)} comments on disk")
