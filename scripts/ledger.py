@@ -395,11 +395,22 @@ def parse_comments(path):
 
 # ------------------------------------------------------------------ tiny md
 def md(s):
-    """Inline-only markdown: code, bold, links. Claims are one paragraph."""
+    """Inline-only markdown: code, bold, links. Claims are one paragraph.
+
+    Every quantifier here is BOUNDED and newline-anchored, which is not
+    cosmetic. These ran as `[^\]]+` and friends, and on a transcript turn
+    full of `[` with no matching `](` the link rule rescanned to the end
+    from every start position: quadratic, and it hung the renderer for
+    minutes on 45KB of text. A ledger.py was found pinning a core at 14.5GB
+    because of this line.
+
+    Inline markup never spans a newline and is never hundreds of characters
+    long, so the bounds cost nothing real and remove the cliff.
+    """
     s = e(s)
-    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
-    s = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", s)
-    s = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', s)
+    s = re.sub(r"`([^`\n]{1,500})`", r"<code>\1</code>", s)
+    s = re.sub(r"\*\*([^*\n]{1,500})\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"\[([^\]\n]{1,300})\]\(([^)\s]{1,500})\)", r'<a href="\2">\1</a>', s)
     return s.replace("\n\n", "<br><br>").replace("\n", " ")
 
 
@@ -432,8 +443,21 @@ def parse_turns(path):
     return out
 
 
+# Strip the wrappers Claude Code injects, so a turn reads as the reply it was.
+#
+# The quantifier is BOUNDED on purpose. This was `.*?` with a backreference,
+# and on a transcript containing an unclosed <system-reminder> inside a 1.2MB
+# line the engine rescanned to end-of-string from every start position --
+# quadratic, and in practice it never returned. A ledger.py was found pinning
+# a core at 14.5GB RSS on exactly this. A real block is never anywhere near
+# 200k characters, so bounding it costs nothing and removes the cliff.
 NOISE = re.compile(r"<(system-reminder|ide_opened_file|ide_selection|local-command-[a-z]+|"
-                   r"command-name|command-message|command-args)>.*?</\1>", re.S)
+                   r"command-name|command-message|command-args)>[\s\S]{0,200000}?</\1>")
+
+# A single reply this long is a paste, not prose, and the Conversation view
+# shows 60 of them. Truncating keeps one outlier from dominating the page --
+# and keeps the regex above off multi-megabyte strings entirely.
+MAX_TURN_CHARS = 20000
 
 
 def session_turns(session_id, conv, limit=60):
@@ -502,6 +526,8 @@ def session_turns(session_id, conv, limit=60):
             text = content
         if not text.strip():
             continue
+        if len(text) > MAX_TURN_CHARS:
+            text = text[:MAX_TURN_CHARS] + "\n\n[... truncated]"
         text = NOISE.sub("", text).strip()
         if not text:
             continue
@@ -574,6 +600,18 @@ def block_md(text):
             while i < len(lines) and lines[i].strip() and not lines[i].startswith(("#", "|", "```", "> ")) \
                     and not re.match(r"^\s*(?:[-*]|\d+\.) ", lines[i]):
                 buf.append(lines[i]); i += 1
+            if not buf:
+                # ALWAYS MAKE PROGRESS. This branch's guard skips lines
+                # starting with # or |, but the rules above only claim them
+                # in stricter forms -- a heading needs "# " with a space, a
+                # table needs a separator on the next line. So "#11844" or a
+                # lone "|" matched nothing, consumed nothing, and appended
+                # <p></p> forever. That infinite loop is what ate 14.5GB and
+                # pinned a core; it was reported as "the extension keeps
+                # breaking VS Code and Claude". Taking the line as a plain
+                # paragraph is both correct and terminating.
+                buf = [lines[i]]
+                i += 1
             out.append(f"<p>{md(' '.join(buf))}</p>")
     return "".join(out)
 
@@ -2289,6 +2327,35 @@ def scaffold(target, session=None, title=None):
 def main(argv):
     if len(argv) < 2 or argv[1] in ("-h", "--help"):
         sys.exit(__doc__)
+    if argv[1] == "--selftest":
+        # Guards the one bug class that cannot be caught by looking at the
+        # output: a block_md branch that consumes nothing loops forever and
+        # grows the process until the machine suffers. Each input below took
+        # a renderer down.
+        import signal
+        cases = ["#11844 touches `x.rb`, in the *clean* bucket.",
+                 "| not a table", "|", "#", "#no-space", "```", "> ", "  ",
+                 "#### real heading", "- a\n- b", "1. a\n2. b", "normal text"]
+        signal.signal(signal.SIGALRM,
+                      lambda *a: (_ for _ in ()).throw(TimeoutError()))
+        bad = []
+        for c in cases:
+            signal.setitimer(signal.ITIMER_REAL, 3.0)
+            try:
+                block_md(c)
+            except TimeoutError:
+                bad.append(c)
+            except Exception as ex:
+                bad.append(f"{c!r} raised {ex!r}")
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+        if bad:
+            for c in bad:
+                print(f"  HANGS OR RAISES: {c!r}", file=sys.stderr)
+            sys.exit(1)
+        print(f"block_md: {len(cases)} inputs, none hang")
+        return
+
     if argv[1] == "--config":
         # The hooks and the VS Code extension must agree with this script about
         # where ledgers live. They ask, rather than each re-deriving it.
@@ -2379,6 +2446,7 @@ def main(argv):
                  "  ledger.py --where               show paths and find ledgers\n"
                  "  ledger.py --rm <prd>/<slug>     delete one (asks first)\n"
                  "  ledger.py --no-check            skip the node page check\n"
+                 "  ledger.py --selftest            check block_md cannot hang\n"
                  "  ledger.py --serve               serve it on localhost")
     conv = resolve(args[0])
     author = args[1] if len(args) > 1 else "angel"
