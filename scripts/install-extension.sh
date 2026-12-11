@@ -84,7 +84,32 @@ print(vsix)
 PY
 )"
 
-code --install-extension "$VSIX" --force
+# Find the VS Code CLI rather than trusting PATH. It is absent from PATH in
+# a plain container shell, and the server's own copy lives under an
+# architecture-specific directory -- linux-x64 on Intel, linux-arm64 on
+# Apple Silicon -- so a hardcoded path breaks the moment the machine
+# changes. This also matters for the devcontainer postStartCommand, where a
+# missing `code` would fail silently and leave the panel uninstalled.
+find_code() {
+  if command -v code >/dev/null 2>&1; then command -v code; return; fi
+  for d in /vscode/vscode-server ~/.vscode-server ~/.vscode-server-insiders; do
+    [ -d "$d" ] || continue
+    # Newest server build first, in case several are installed.
+    found=$(find "$d" -maxdepth 7 -path '*/bin/remote-cli/code' -type f \
+            -printf '%T@ %p\n' 2>/dev/null | sort -rn | head -1 | cut -d' ' -f2-)
+    [ -n "$found" ] && { echo "$found"; return; }
+  done
+}
+
+CODE="$(find_code)"
+if [ -z "$CODE" ]; then
+  echo "Cannot find the VS Code CLI (looked on PATH, /vscode/vscode-server," >&2
+  echo "and ~/.vscode-server). The .vsix is built at: $VSIX" >&2
+  echo "Install it by hand with: <code-cli> --install-extension \"$VSIX\" --force" >&2
+  exit 1
+fi
+
+"$CODE" --install-extension "$VSIX" --force
 echo
 echo "installed. Now: Cmd+Shift+P -> Developer: Reload Window"
 echo "then:          Cmd+Shift+P -> 'Ledger: review'"
