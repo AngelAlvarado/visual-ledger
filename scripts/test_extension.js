@@ -1,0 +1,120 @@
+#!/usr/bin/env node
+/** Load extension.js against a stub `vscode` and invoke every command.
+ *
+ *   node scripts/test_extension.js
+ *
+ * WHY THIS EXISTS
+ *
+ * `node --check` only parses. It cannot see that a function is called but
+ * never defined, because that is a runtime ReferenceError. Twice now a
+ * command shipped broken that way -- most recently "liveSession is not
+ * defined", which only surfaced when Angel clicked the menu item.
+ *
+ * So: stub the editor, activate the extension, and actually run each
+ * command. Anything referencing a name that does not exist throws here
+ * instead of in a dialog.
+ *
+ * The stubs answer the minimum each command needs and record what was
+ * asked for. This is a smoke test, not a behavioural one -- it proves the
+ * code paths execute, not that they do the right thing.
+ */
+const path = require("path");
+const Module = require("module");
+
+const calls = { quickPick: 0, info: [], warn: [], error: [] };
+
+function disposable() { return { dispose() {} }; }
+
+const vscode = {
+  Uri: { file: (p) => ({ fsPath: p, toString: () => `file://${p}` }) },
+  Range: class { constructor(a, b, c, d) { Object.assign(this, { a, b, c, d }); } },
+  Position: class { constructor(l, c) { Object.assign(this, { l, c }); } },
+  MarkdownString: class { constructor(v) { this.value = v; } },
+  CommentMode: { Preview: 1, Editing: 0 },
+  CommentThreadCollapsibleState: { Collapsed: 0, Expanded: 1 },
+  ViewColumn: { Beside: 2 },
+  ConfigurationTarget: { Global: 1 },
+  StatusBarAlignment: { Left: 1, Right: 2 },
+  workspace: {
+    workspaceFolders: [{ uri: { fsPath: process.env.TEST_WS || "/workspace" } }],
+    textDocuments: [],
+    getConfiguration: () => ({ get: () => "", update: async () => {} }),
+    createFileSystemWatcher: () => ({
+      onDidChange() {}, onDidCreate() {}, onDidDelete() {}, dispose() {},
+    }),
+    onDidSaveTextDocument: () => disposable(),
+    onDidOpenTextDocument: () => disposable(),
+    onDidCloseTextDocument: () => disposable(),
+  },
+  window: {
+    visibleTextEditors: [],
+    activeTextEditor: undefined,
+    createWebviewPanel: () => ({
+      webview: { html: "", onDidReceiveMessage: () => disposable(),
+                 postMessage: () => {}, options: {} },
+      onDidDispose: () => disposable(),
+      onDidChangeViewState: () => disposable(),
+      reveal() {}, dispose() {}, title: "",
+    }),
+    createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {}, text: "" }),
+    onDidChangeActiveTextEditor: () => disposable(),
+    // Cancel every prompt: a smoke test must not create or delete anything.
+    showQuickPick: async () => { calls.quickPick += 1; return undefined; },
+    showInputBox: async () => undefined,
+    showOpenDialog: async () => undefined,
+    showInformationMessage: async (m) => { calls.info.push(m); return undefined; },
+    showWarningMessage: async (m) => { calls.warn.push(m); return undefined; },
+    showErrorMessage: async (m) => { calls.error.push(m); return undefined; },
+    showTextDocument: async () => ({}),
+  },
+  commands: { registerCommand: (id, fn) => { registered.set(id, fn); return disposable(); },
+              executeCommand: async () => {} },
+  comments: { createCommentController: () => ({
+    commentingRangeProvider: null, createCommentThread: () => ({ dispose() {} }),
+    dispose() {},
+  }) },
+  env: { clipboard: { writeText: async () => {} }, remoteName: "dev-container" },
+};
+
+const registered = new Map();
+
+// Hand the stub to `require("vscode")`, which does not exist outside the editor.
+const realResolve = Module._resolveFilename;
+Module._resolveFilename = function (request, ...rest) {
+  if (request === "vscode") return "vscode";
+  return realResolve.call(this, request, ...rest);
+};
+require.cache.vscode = { id: "vscode", filename: "vscode", loaded: true, exports: vscode };
+
+const ext = require(path.resolve(__dirname, "vscode-extension/extension.js"));
+
+const fail = [];
+try {
+  ext.activate({ subscriptions: [] });
+} catch (e) {
+  fail.push(`activate() threw: ${e.message}`);
+}
+
+console.log(`  registered ${registered.size} commands`);
+
+(async () => {
+  for (const [id, fn] of registered) {
+    try {
+      await fn();
+    } catch (e) {
+      // A ReferenceError means a name is used that was never defined --
+      // exactly the class of bug this file exists for. Anything else is
+      // usually the stub being thin, so report it but do not fail on it.
+      const hard = e instanceof ReferenceError || e instanceof TypeError
+                   && /is not a function/.test(e.message);
+      (hard ? fail : []).push(`${id}: ${e.constructor.name}: ${e.message}`);
+      if (!hard) console.log(`  (soft) ${id}: ${e.message}`);
+    }
+  }
+  if (fail.length) {
+    console.error("FAIL");
+    fail.forEach((f) => console.error("  - " + f));
+    process.exit(1);
+  }
+  console.log(`  every command ran without a ReferenceError`);
+})();

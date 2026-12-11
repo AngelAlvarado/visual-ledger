@@ -219,6 +219,33 @@ function findLedgers() {
   return out.sort((a, b) => b.at - a.at);   // most recently touched first
 }
 
+/** The session id of the conversation open right now, or "".
+ *
+ *  Claude Code names the project's transcript directory after the workspace
+ *  path and appends to one .jsonl per conversation, so the most recently
+ *  written file is the live one. Trusted only if touched within the hour: a
+ *  stale transcript would label the WRONG ledger, which is worse than
+ *  labelling none. */
+function liveSession() {
+  try {
+    const dir = path.join(require("os").homedir(), ".claude", "projects",
+                          workspaceRoot().replace(/\//g, "-"));
+    const newest = fs.readdirSync(dir)
+      .filter((f) => f.endsWith(".jsonl"))
+      .map((f) => ({ id: f.slice(0, -6), at: fs.statSync(path.join(dir, f)).mtimeMs }))
+      .sort((a, b) => b.at - a.at)[0];
+    return newest && Date.now() - newest.at < 60 * 60 * 1000 ? newest.id : "";
+  } catch (e) { return ""; }
+}
+
+function ago(ms) {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m}m ago`;
+  const h = Math.round(m / 60);
+  return h < 36 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
+}
+
 async function pickLedger(placeHolder) {
   await ensureLayout();          // without this the base stays the fallback
   const found = findLedgers();

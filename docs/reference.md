@@ -1,5 +1,13 @@
 # Reference
 
+Tests, all run by hand:
+
+```bash
+python3 scripts/ledger.py --selftest   # block_md cannot hang
+node scripts/test_page.js <index.html> # the page's JS in a shim DOM
+node scripts/test_extension.js         # every command, against a stub editor
+```
+
 Everything the [README](../README.md) deliberately leaves out.
 
 ## Where ledgers live
