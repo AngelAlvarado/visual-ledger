@@ -254,6 +254,42 @@ function ago(ms) {
   return h < 36 ? `${h}h ago` : `${Math.round(h / 24)}d ago`;
 }
 
+/** What a conversation is actually called, and when it was last spoken in.
+ *
+ *  The picker listed bare slugs and the ledger.md mtime. Neither says which
+ *  Claude Code tab a ledger belongs to, and the mtime is not when the
+ *  conversation happened -- a checkout or a volume copy rewrites every one
+ *  of them to the same instant, which is how three unrelated ledgers all
+ *  came to read "edited 14d ago".
+ *
+ *  Reads only the tail: a long-running transcript is tens of megabytes and
+ *  this runs on the extension host. Mirrors session_names() in ledger.py. */
+function sessionName(sid, tailBytes = 1 << 20) {
+  if (!sid) return {};
+  try {
+    const f = path.join(require("os").homedir(), ".claude", "projects",
+                        workspaceRoot().replace(/\//g, "-"), `${sid}.jsonl`);
+    const size = fs.statSync(f).size;
+    const start = Math.max(0, size - tailBytes);
+    const fd = fs.openSync(f, "r");
+    const buf = Buffer.alloc(size - start);
+    try { fs.readSync(fd, buf, 0, buf.length, start); } finally { fs.closeSync(fd); }
+    let blob = buf.toString("utf8");
+    if (start > 0) blob = blob.slice(blob.indexOf("\n") + 1);   // drop the partial line
+    const got = {};
+    for (const line of blob.split("\n")) {
+      if (!line) continue;
+      let d;
+      try { d = JSON.parse(line); } catch (e) { continue; }
+      if (d.customTitle) got.custom = String(d.customTitle);
+      if (d.aiTitle) got.ai = String(d.aiTitle);
+      if (d.timestamp) got.last = Date.parse(d.timestamp) || got.last;
+    }
+    got.label = got.custom || got.ai || "";
+    return got;
+  } catch (e) { return {}; }
+}
+
 async function pickLedger(placeHolder) {
   await ensureLayout();          // without this the base stays the fallback
   const found = findLedgers();
@@ -270,16 +306,29 @@ async function pickLedger(placeHolder) {
   // Three similarly-named ledgers with no way to tell which belongs to the
   // conversation you are in is a real way to comment on the wrong one.
   const live = liveSession();
+  // One conversation, one ledger. When two claim the same session only one
+  // of them receives new claims, and the picker is where that is noticed.
+  const claimed = {};
+  for (const f of found) if (f.session) claimed[f.session] = (claimed[f.session] || 0) + 1;
   const items = found
-    .map((f) => ({
-      label: (f.session && f.session === live ? "$(comment-discussion) " : "") + f.slug,
-      description: f.session && f.session === live ? "this conversation" : f.prd,
-      detail: `${f.prd} · edited ${ago(f.at)}`
-            + (f.session ? "" : " · not bound to a conversation"),
-      mine: f.session && f.session === live ? 0 : 1,
-      at: f.at,
-      dir: f.dir,
-    }))
+    .map((f) => {
+      const here = f.session && f.session === live;
+      const nm = sessionName(f.session);
+      const bits = [];
+      if (nm.label) bits.push(nm.label);
+      if (nm.last) bits.push(`last active ${ago(nm.last)}`);
+      else if (!f.session) bits.push("not bound to a conversation");
+      bits.push(f.prd);
+      if (f.session && claimed[f.session] > 1) bits.push("\u26a0 another ledger claims this conversation");
+      return {
+        label: (here ? "$(comment-discussion) " : "") + f.slug,
+        description: here ? "this conversation" : (nm.label || f.prd),
+        detail: bits.join(" \u00b7 "),
+        mine: here ? 0 : 1,
+        at: nm.last || f.at,
+        dir: f.dir,
+      };
+    })
     .sort((a, b) => a.mine - b.mine || b.at - a.at);
   const pick = await vscode.window.showQuickPick(items, { placeHolder });
   return pick ? pick.dir : null;

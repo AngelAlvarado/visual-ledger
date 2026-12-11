@@ -29,20 +29,40 @@ const Module = require("module");
  *  runner: nested quoting in bash-inside-bash is its own bug source. */
 function fixture() {
   const ws = fs.mkdtempSync(path.join(os.tmpdir(), "vl-test-"));
-  const sid = "11111111-2222-3333-4444-555555555555";
+  const sid = "11111111-2222-3333-4444-555555555555";   // the live one
+  const old = "99999999-8888-7777-6666-555555555555";   // an older conversation
   const mk = (slug, session) => {
     const d = path.join(ws, ".claude", "ledgers", "grp", slug);
     fs.mkdirSync(d, { recursive: true });
     fs.writeFileSync(path.join(d, "ledger.md"),
-      `---\ntitle: ${slug}\n${session ? `session: ${sid}\n` : ""}---\n\n`
+      `---\ntitle: ${slug}\n${session ? `session: ${session}\n` : ""}---\n\n`
       + `### C1 decision\nsomething\n`);
   };
-  mk("bound", true);
-  mk("loose", false);
+  mk("bound", sid);
+  mk("loose", null);
+  // Two ledgers on one conversation, deliberately NOT the live one: the
+  // "exactly one row says this conversation" check has to stay exact.
+  mk("dup-a", old);
+  mk("dup-b", old);
   const proj = path.join(os.homedir(), ".claude", "projects",
                          ws.replace(/\//g, "-"));
   fs.mkdirSync(proj, { recursive: true });
-  fs.writeFileSync(path.join(proj, `${sid}.jsonl`), "{}\n");
+  // A real transcript names itself. custom-title is what the tab says;
+  // ai-title is the generated one and must lose to it.
+  const transcript = (title, hoursAgo) =>
+    JSON.stringify({ type: "ai-title", aiTitle: "Form schema import" }) + "\n"
+    + JSON.stringify({ type: "custom-title", customTitle: title }) + "\n"
+    + JSON.stringify({ type: "assistant",
+                       timestamp: new Date(Date.now() - hoursAgo * 3600e3).toISOString(),
+                       message: { role: "assistant", content: [] } }) + "\n";
+  const older = path.join(proj, `${old}.jsonl`);
+  fs.writeFileSync(older, transcript("Old intake crawl", 300));
+  // liveSession() takes the most recently written transcript, so the older
+  // conversation must look older on disk too.
+  const then = Date.now() / 1000 - 300 * 3600;
+  fs.utimesSync(older, then, then);
+  fs.writeFileSync(path.join(proj, `${sid}.jsonl`),
+                   transcript("Architect: WaveForm", 2));
   return { ws, proj,
            cleanup: () => { for (const d of [ws, proj])
              try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) {} } };
@@ -161,6 +181,32 @@ console.log(`  registered ${registered.size} commands`);
                 + items.map((i) => `${i.label}=${i.description}`).join(" | "));
     } else {
       console.log(`  picker marked "${marked[0].label}" as this conversation`);
+    }
+
+    // The slug alone never said which Claude Code tab a ledger belonged to,
+    // which is the whole reason two ledgers on one conversation went unseen.
+    const named = items.filter((i) => /Architect: WaveForm/.test(i.detail || ""));
+    if (named.length !== 1) {
+      fail.push(`expected 1 row to name the conversation, got ${named.length}: `
+                + items.map((i) => `${i.label}[${i.detail}]`).join(" | "));
+    } else if (!/last active 2h ago/.test(named[0].detail)) {
+      fail.push(`row should date from the transcript, not ledger.md mtime: ${named[0].detail}`);
+    } else if (/Form schema import/.test(named[0].detail)) {
+      fail.push(`ai-title beat custom-title: ${named[0].detail}`);
+    } else {
+      console.log(`  picker rows name the conversation: "${named[0].detail}"`);
+    }
+
+    const warned = items.filter((i) => /another ledger claims/.test(i.detail || ""));
+    if (warned.length !== 2) {
+      fail.push(`expected both duplicate rows flagged, got ${warned.length}`);
+    } else {
+      console.log("  picker flags the two ledgers sharing one conversation");
+    }
+
+    const unbound = items.filter((i) => /not bound to a conversation/.test(i.detail || ""));
+    if (unbound.length !== 1) {
+      fail.push(`expected 1 unbound row, got ${unbound.length}`);
     }
   }
 
