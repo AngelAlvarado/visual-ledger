@@ -20,22 +20,45 @@ C23 risk        The gradeslam-api copy has no owner
 
 ## Install
 
+Straight from GitHub — nothing to clone:
+
 ```bash
-git clone git@github.com:AngelAlvarado/visual-ledger.git ~/visual-ledger
-
-claude plugin marketplace add ~/visual-ledger          # teaches Claude the workflow
+claude plugin marketplace add AngelAlvarado/visual-ledger
 claude plugin install visual-ledger@visual-ledger-marketplace
-
-bash ~/visual-ledger/scripts/install-extension.sh      # builds + installs the panel
 ```
 
-Then **`Developer: Reload Window`**.
+That gives Claude the workflow. For the review panel, install the VS Code
+extension from the copy the plugin just fetched:
 
-Two installs because they go through different systems: the plugin carries the
-skill, the panel is a VS Code extension. Neither can carry the other.
+```bash
+bash "$(find ~/.claude/plugins -name install-extension.sh -path '*visual-ledger*' | head -1)"
+```
 
-Check it with `python3 ~/visual-ledger/scripts/ledger.py --where`, which prints
-the project it resolved and every ledger it found.
+Then **`Developer: Reload Window`**, and `Cmd+Shift+P` → **Ledger: review**.
+
+Two installs because they go through different systems: a Claude Code plugin
+carries skills and hooks, not editor extensions. Neither can carry the other.
+
+<details>
+<summary>Working on it, rather than using it</summary>
+
+Clone instead, so edits take effect without reinstalling:
+
+```bash
+git clone https://github.com/AngelAlvarado/visual-ledger.git ~/visual-ledger
+claude --plugin-dir ~/visual-ledger              # reads the skill from the clone
+bash ~/visual-ledger/scripts/install-extension.sh
+```
+
+`install-extension.sh` bakes the clone's `ledger.py` path into the extension,
+so the panel renders from your working tree and Python edits are live. An
+installed plugin is a *cached copy* — edits to a clone do not reach it until
+`claude plugin update visual-ledger`.
+
+</details>
+
+If anything looks wrong, `ledger.py --where` prints the project it resolved,
+where it looks, and what it found. It is the first thing to run.
 
 ## Use it
 

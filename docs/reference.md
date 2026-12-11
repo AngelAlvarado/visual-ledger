@@ -185,7 +185,7 @@ count.
 
 ---
 
-### Notes on those steps
+### Notes on installing
 
 **Developing it rather than using it?** Skip the marketplace entirely --
 `claude --plugin-dir ~/visual-ledger` loads the plugin straight from the
@@ -195,8 +195,9 @@ version and run `claude plugin update visual-ledger`.
 
 **The panel is a manual `.vsix` on purpose.** Plugins carry skills, agents,
 hooks, commands and MCP servers -- not editor extensions. Extensions live in
-`~/.vscode-server`, often a Docker volume, so **re-run step 4 if that volume
-is recreated**.
+`~/.vscode-server`, often a Docker volume, so **the panel disappears when
+that volume is recreated**. Re-run the extension install; if you work in a
+devcontainer, putting it in `postStartCommand` makes that automatic.
 
 **Upgrading from the pre-plugin `claude-ledger` extension?** Uninstall it
 first -- both register the same command IDs:
