@@ -18,6 +18,25 @@ C23 risk        The gradeslam-api copy has no owner
 
 ---
 
+## Why bother
+
+- **You never leave the editor.** The review happens in a panel beside the
+  chat, not in a browser tab. Switching to review is the moment you lose the
+  thread you were holding.
+- **It goes both ways.** Your comments land in a file Claude reads and acts
+  on; its replies land back on the same claim. Not a report you read — a
+  conversation anchored to one line at a time.
+- **It reuses the Claude conversation you already had.** Claims are written
+  as the work happens, and the **Conversation** tab reads the live session
+  transcript. Nothing is re-typed or copied into the repo.
+- **Comments survive the claim being rewritten.** They anchor to `C14`, not
+  to a line number, so Claude can fix a wrong claim in place and your
+  comment still points at it.
+- **The claims are committed markdown.** `ledger.md` goes in the repo, so
+  the decisions and assumptions outlive the session and show up in a diff.
+- **"Wrong" means something specific.** Claude is told to fix the claim in
+  place and check what else depended on it — not to apologise and move on.
+
 ## Install
 
 Straight from GitHub — nothing to clone:
@@ -81,6 +100,23 @@ Claims live in `ledger.md`, your comments in `comments.md`. Neither process
 writes the other's file, so a re-render can never eat a comment.
 
 Two files, two owners. That is the whole trick.
+
+## Updating
+
+```bash
+claude plugin marketplace update visual-ledger-marketplace
+claude plugin update visual-ledger          # then restart Claude Code
+```
+
+That refreshes the skill. The panel is a separate install, so re-run the
+extension installer and **`Developer: Reload Window`**:
+
+```bash
+bash "$(find ~/.claude/plugins -name install-extension.sh -path '*visual-ledger*' | head -1)"
+```
+
+An installed plugin is a cached copy keyed by the version in `plugin.json`,
+so `plugin update` only pulls when that number has moved.
 
 ## Everything else
 
