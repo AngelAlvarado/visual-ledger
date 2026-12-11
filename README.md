@@ -25,6 +25,13 @@ C23 risk        The gradeslam-api copy has no owner
 - **You never leave the editor.** The review happens in a panel beside the
   chat, not in a browser tab. Switching to review is the moment you lose the
   thread you were holding.
+
+![The panel, the Claude chat and the comment threads, all in one VS Code window](docs/vscode.png)
+
+  *Panel on the left, Claude on the right, and every comment on `ledger.md`
+  in VS Code's own Comments view at the bottom — so threads are navigable
+  from the editor as well as the panel.*
+
 - **It goes both ways.** Your comments land in a file Claude reads and acts
   on; its replies land back on the same claim. Not a report you read — a
   conversation anchored to one line at a time.
