@@ -1939,7 +1939,7 @@ def build(meta, claims, comments, slug, disk_md, author, render_id, convs=None,
 <header class="top"><div class="wrap">
   <span class="eyebrow">{e(meta.get("project", ""))}{" &middot; " if meta.get("project") else ""}claim ledger &middot; {len(claims)} claims</span>
   <h1>{e(title)}</h1>
-  <p class="lede">{md(meta.get("lede", "Every load-bearing statement from this conversation, one line each. "
+  <p class="lede">{md(meta.get("lede", "Every statement from this conversation that could be wrong, one line each. "
       "Hover a claim and press + to comment. Wrong beats polite -- a bad assumption caught here "
       "costs a sentence; caught in code it costs a rebuild."))}</p>
   {source_line(meta)}

@@ -6,9 +6,10 @@ Long replies hide the sentences that matter. A bad assumption buried in
 paragraph three survives until it is already code. This pulls those sentences
 out, numbers them, and puts them in a panel beside the chat.
 
-> **See it before installing:** [docs/demo.html](docs/demo.html) is a real
-> rendered panel — five claims, one marked wrong and resolved. Download and
-> open it in a browser; it is read-only there, but it is the actual page.
+![The review panel: five claims, one marked wrong and resolved](docs/panel.png)
+
+*Want to poke at it? [docs/demo.html](docs/demo.html) is that same page —
+download and open it in a browser. Read-only there, but it is the real thing.*
 
 ```
 C8  assumption  Chrome allows showDirectoryPicker on file:// pages

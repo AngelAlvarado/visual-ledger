@@ -251,7 +251,7 @@ footer{border-top:1px solid var(--line);padding:26px 0 60px;color:var(--faint);f
 <header class="top"><div class="wrap">
   <span class="eyebrow">showcase &middot; claim ledger &middot; 5 claims</span>
   <h1>Attendance fact table — grain and sources</h1>
-  <p class="lede">Every load-bearing statement from this conversation, one line each. Hover a claim and press + to comment. Wrong beats polite -- a bad assumption caught here costs a sentence; caught in code it costs a rebuild.</p>
+  <p class="lede">Every statement from this conversation that could be wrong, one line each. Hover a claim and press + to comment. Wrong beats polite -- a bad assumption caught here costs a sentence; caught in code it costs a rebuild.</p>
   
 </div></header>
 
@@ -306,7 +306,7 @@ footer{border-top:1px solid var(--line);padding:26px 0 60px;color:var(--faint);f
       <div>Makeups get a row via <code>attendance_status_id = 3</code>.</div>
       <p class="ctx">The payload was the only evidence; no one has confirmed it against the source system.</p>
       <details class="detail"><summary>why</summary><p>why: the payload carries the status, so absences are already rows — but a makeup may be an update rather than an insert.</p></details>
-      <div class="cmeta2"><button class="tag" data-tag="attendance">attendance</button><button class="tag" data-tag="grain">grain</button><button class="tag art missing" data-open="docs/reference.md" title="The path does not resolve from the workspace root. &#183; docs/reference.md">artifact missing &#183; reference.md</button></div>
+      <div class="cmeta2"><button class="tag" data-tag="attendance">attendance</button><button class="tag" data-tag="grain">grain</button></div>
     </div>
     <div class="acts">
       <button class="addbtn" data-id="C2" title="Comment on C2"
@@ -398,7 +398,7 @@ footer{border-top:1px solid var(--line);padding:26px 0 60px;color:var(--faint);f
 </div></footer>
 <script>
 const CLAIMS=[{"id": "C1", "kind": "decision"}, {"id": "C2", "kind": "assumption"}, {"id": "C3", "kind": "finding"}, {"id": "C4", "kind": "open"}, {"id": "C5", "kind": "risk"}], DISK=[{"claim": "C2", "author": "angel", "at": "2026-12-11T09:14:02", "status": "wrong", "text": "Makeups are a separate table, not a status on this one."}, {"claim": "C2", "author": "claude", "at": "2026-12-11T09:16:40", "status": "resolved", "text": "Fixed in place; checked C1 and C3, neither depended on it."}], DISK_MD="### C2 angel 2026-12-11T09:14:02 wrong\nMakeups are a separate table, not a status on this one.\n\n### C2 claude 2026-12-11T09:16:40 resolved\nFixed in place; checked C1 and C3, neither depended on it.\n";
-const SLUG="demo", RENDER_ID="807302220168", AUTHOR="angel";
+const SLUG="demo", RENDER_ID="734280265504", AUTHOR="angel";
 const STATUSES={"ok": ["Confirmed", "var(--ok)"], "wrong": ["Wrong", "var(--crit)"], "note": ["Note", "var(--accent)"], "answered": ["Answered", "var(--ok)"], "resolved": ["Resolved", "var(--faint)"], "dismissed": ["Dismissed", "var(--faint)"], "parked": ["Parked", "var(--warn)"]}, FOCUS=["C4"], TAGS={"C1": ["attendance", "grain"], "C2": ["attendance", "grain"], "C3": ["attendance", "quality"], "C4": ["migration", "scope"], "C5": ["ownership"]};
 /* Baked at render time, then recomputed after every comment: submitting adds to
    DISK client-side without re-running ledger.py, so a server-side snapshot goes
