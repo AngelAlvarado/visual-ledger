@@ -19,7 +19,37 @@
  * code paths execute, not that they do the right thing.
  */
 const path = require("path");
+const fs = require("fs");
+const os = require("os");
 const Module = require("module");
+
+/** A throwaway workspace with two ledgers -- one bound to a transcript
+ *  written just now, one not -- so the picker's "this conversation" label
+ *  is exercised against real files. Built here rather than in the shell
+ *  runner: nested quoting in bash-inside-bash is its own bug source. */
+function fixture() {
+  const ws = fs.mkdtempSync(path.join(os.tmpdir(), "vl-test-"));
+  const sid = "11111111-2222-3333-4444-555555555555";
+  const mk = (slug, session) => {
+    const d = path.join(ws, ".claude", "ledgers", "grp", slug);
+    fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(d, "ledger.md"),
+      `---\ntitle: ${slug}\n${session ? `session: ${sid}\n` : ""}---\n\n`
+      + `### C1 decision\nsomething\n`);
+  };
+  mk("bound", true);
+  mk("loose", false);
+  const proj = path.join(os.homedir(), ".claude", "projects",
+                         ws.replace(/\//g, "-"));
+  fs.mkdirSync(proj, { recursive: true });
+  fs.writeFileSync(path.join(proj, `${sid}.jsonl`), "{}\n");
+  return { ws, proj,
+           cleanup: () => { for (const d of [ws, proj])
+             try { fs.rmSync(d, { recursive: true, force: true }); } catch (e) {} } };
+}
+
+const FIX = fixture();
+process.env.TEST_WS = FIX.ws;
 
 const calls = { quickPick: 0, info: [], warn: [], error: [] };
 
@@ -36,7 +66,7 @@ const vscode = {
   ConfigurationTarget: { Global: 1 },
   StatusBarAlignment: { Left: 1, Right: 2 },
   workspace: {
-    workspaceFolders: [{ uri: { fsPath: process.env.TEST_WS || "/workspace" } }],
+    workspaceFolders: [{ uri: { fsPath: process.env.TEST_WS } }],
     textDocuments: [],
     getConfiguration: () => ({ get: () => "", update: async () => {} }),
     createFileSystemWatcher: () => ({
@@ -59,7 +89,13 @@ const vscode = {
     createStatusBarItem: () => ({ show() {}, hide() {}, dispose() {}, text: "" }),
     onDidChangeActiveTextEditor: () => disposable(),
     // Cancel every prompt: a smoke test must not create or delete anything.
-    showQuickPick: async () => { calls.quickPick += 1; return undefined; },
+    // The items are kept, because what the picker OFFERS is itself a thing
+    // worth asserting -- see the "this conversation" check below.
+    showQuickPick: async (items) => {
+      calls.quickPick += 1;
+      calls.lastItems = await items;
+      return undefined;
+    },
     showInputBox: async () => undefined,
     showOpenDialog: async () => undefined,
     showInformationMessage: async (m) => { calls.info.push(m); return undefined; },
@@ -111,6 +147,24 @@ console.log(`  registered ${registered.size} commands`);
       if (!hard) console.log(`  (soft) ${id}: ${e.message}`);
     }
   }
+  // The picker must mark the ledger bound to the live conversation. This
+  // escaped twice: findLedgers simply never read the session line, so every
+  // row read "not bound to a conversation" and the label was dead code.
+  if (process.env.TEST_WS) {
+    const items = calls.lastItems || [];
+    const marked = items.filter((i) => /this conversation/.test(i.description || ""));
+    if (!items.length) {
+      fail.push("picker offered no ledgers -- fixture not found?");
+    } else if (marked.length !== 1) {
+      fail.push(`picker marked ${marked.length} ledgers as "this conversation", `
+                + `expected exactly 1 (of ${items.length}): `
+                + items.map((i) => `${i.label}=${i.description}`).join(" | "));
+    } else {
+      console.log(`  picker marked "${marked[0].label}" as this conversation`);
+    }
+  }
+
+  FIX.cleanup();
   if (fail.length) {
     console.error("FAIL");
     fail.forEach((f) => console.error("  - " + f));

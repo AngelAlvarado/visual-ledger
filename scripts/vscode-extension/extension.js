@@ -211,8 +211,16 @@ function findLedgers() {
       for (const slug of slugs.filter((d) => d.isDirectory())) {
         const dir = path.join(convs, slug.name);
         const lg = path.join(dir, "ledger.md");
-        try { out.push({ prd: prd.name, slug: slug.name, dir, at: fs.statSync(lg).mtimeMs }); }
-        catch (e) { /* no ledger.md here */ }
+        try {
+          // The session id is what lets the picker say which ledger belongs
+          // to the conversation you are in. Read from the head of the file:
+          // frontmatter is the first thing in it.
+          const m = /^session:\s*(\S+)/m.exec(
+            fs.readFileSync(lg, "utf8").slice(0, 2000));
+          out.push({ prd: prd.name, slug: slug.name, dir,
+                     session: m ? m[1] : null,
+                     at: fs.statSync(lg).mtimeMs });
+        } catch (e) { /* no ledger.md here */ }
       }
     }
   }

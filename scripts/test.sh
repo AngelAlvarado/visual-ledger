@@ -32,7 +32,8 @@ run "page harness (node)" bash -c '
 
 # Every command, against a stubbed editor. Catches a function that is
 # called but never defined -- which `node --check` cannot see, and which
-# has shipped twice.
+# has shipped twice. It builds its own workspace fixture so the picker's
+# "this conversation" label is checked rather than assumed.
 run "extension smoke (node)" node scripts/test_extension.js
 
 printf '\n'
