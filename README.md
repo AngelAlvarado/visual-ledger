@@ -8,9 +8,6 @@ out, numbers them, and puts them in a panel beside the chat.
 
 ![The review panel: five claims, one marked wrong and resolved](docs/panel.png)
 
-*Want to poke at it? [docs/demo.html](docs/demo.html) is that same page —
-download and open it in a browser. Read-only there, but it is the real thing.*
-
 ```
 C8  assumption  Chrome allows showDirectoryPicker on file:// pages
 C17 open        Which attendance rule decides who gets flagged?
@@ -66,6 +63,8 @@ Two files, two owners. That is the whole trick.
 
 - **[Dictation](docs/dictation.md)** — speak your comments. Local
   (faster-whisper, no account) or hosted.
+- **[Try it without installing](docs/demo.html)** — that same page, rendered.
+  Download and open it in a browser; read-only, but it is the real thing.
 - **[Reference](docs/reference.md)** — commands, where ledgers live, writing a
   claim, the artifact drift check, hooks, troubleshooting.
 
