@@ -232,8 +232,21 @@ async function pickLedger(placeHolder) {
     return null;
   }
   if (found.length === 1) return found[0].dir;
-  const pick = await vscode.window.showQuickPick(
-    found.map((f) => ({ label: f.slug, description: f.prd, dir: f.dir })), { placeHolder });
+  // Three similarly-named ledgers with no way to tell which belongs to the
+  // conversation you are in is a real way to comment on the wrong one.
+  const live = liveSession();
+  const items = found
+    .map((f) => ({
+      label: (f.session && f.session === live ? "$(comment-discussion) " : "") + f.slug,
+      description: f.session && f.session === live ? "this conversation" : f.prd,
+      detail: `${f.prd} · edited ${ago(f.at)}`
+            + (f.session ? "" : " · not bound to a conversation"),
+      mine: f.session && f.session === live ? 0 : 1,
+      at: f.at,
+      dir: f.dir,
+    }))
+    .sort((a, b) => a.mine - b.mine || b.at - a.at);
+  const pick = await vscode.window.showQuickPick(items, { placeHolder });
   return pick ? pick.dir : null;
 }
 

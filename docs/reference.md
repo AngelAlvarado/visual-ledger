@@ -185,6 +185,19 @@ count.
 
 ---
 
+### Which ledger is this conversation?
+
+`Ledger: review` and `Ledger: open a claim ledger` mark it. The panel finds
+the most recently written transcript in the project (touched within the
+hour) and matches it against each ledger's `session:` line, so the live one
+is labelled **this conversation**, pinned to the top, and carries a speech
+icon. The rest show their group and when they were last edited; any with no
+`session:` say *not bound to a conversation*.
+
+If nothing is labelled, no ledger is bound to the conversation you are in --
+ask Claude to start one, and it will adopt an empty hand-made ledger rather
+than add a second.
+
 ### Notes on installing
 
 **Developing it rather than using it?** Skip the marketplace entirely --
