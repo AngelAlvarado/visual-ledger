@@ -1,6 +1,6 @@
 {
   "name": "visual-ledger",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Turn a working conversation into a numbered list of checkable claims, reviewed with inline comments in a VS Code panel.",
   "keywords": [
     "ledger",

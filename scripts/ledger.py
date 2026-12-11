@@ -36,6 +36,7 @@ import json
 import pathlib
 import re
 import sys
+import time
 
 def _workspace():
     """The repo whose ledgers we manage -- NOT where this script lives.
@@ -874,6 +875,9 @@ button.mic[disabled]{opacity:.35;cursor:default}
 .cnt{font-size:11px;color:var(--faint);font-variant-numeric:tabular-nums}
 .cnt.op{color:var(--opn)}.cnt.wr{color:var(--crit);font-weight:600}
 .src{margin:14px 0 0;font-size:12.5px;color:var(--faint)}
+.src .convname{color:var(--ink);font-weight:600}
+.focusbar.dupe{--opn:var(--warn)}
+.focusbar.dupe .fdot{background:var(--warn)}
 .src a{color:var(--accent);text-decoration:none}.src a:hover{text-decoration:underline}
 footer{border-top:1px solid var(--line);padding:26px 0 60px;color:var(--faint);font-size:12.5px}
 @media(max-width:640px){.crow{grid-template-columns:44px 1fr auto;gap:9px}
@@ -1680,9 +1684,16 @@ def source_line(meta):
         return (f'<p class="src">Transcript <code>{e(sid[:8])}</code> is not in this '
                 f'container\'s volume.</p>')
     mb = f.stat().st_size / 1048576
-    return (f'<p class="src">Transcript: <a href="{e(f)}" data-open="{e(f)}">'
-            f'<code>{e(sid[:8])}.jsonl</code></a> &middot; {mb:.1f} MB &middot; '
-            f'live in the container volume, not copied</p>')
+    nm = session_names(sid)
+    # A bare uuid says nothing about which Claude Code tab this is, and two
+    # ledgers on one long conversation look unrelated until it is named.
+    name = (f'<b class="convname">{e(nm["label"])}</b> &middot; '
+            if nm.get("label") else "")
+    seen = nm.get("last") or nm.get("mtime")
+    when = f' &middot; last active {e(ago(seen))}' if seen else ""
+    return (f'<p class="src">Conversation: {name}'
+            f'<a href="{e(f)}" data-open="{e(f)}">'
+            f'<code>{e(sid[:8])}.jsonl</code></a> &middot; {mb:.1f} MB{when}</p>')
 
 
 TURN = {"you": ("Your turn", "var(--opn)"),
@@ -1746,6 +1757,29 @@ def focus_banner(ids, meta, n_you=0, n_cl=0):
             f'</div><div class="wrap" id="batchbox"></div></div>')
 
 
+def dupe_banner(meta, convdir):
+    """Say so, in the page, when another ledger claims this conversation.
+
+    Silent shadowing is the worst version of this: claims keep being written
+    to one ledger while the person reviews the other, and both look healthy.
+    """
+    sid = meta.get("session")
+    if not sid:
+        return ""
+    others = [d for d in duplicate_sessions().get(sid, [])
+              if not convdir or str(d.resolve()) != str(pathlib.Path(convdir).resolve())]
+    if not others:
+        return ""
+    names = "".join(f'<button class="fjump" data-conv="{e(str(d))}" '
+                    f'data-slug="{e(d.name)}">{e(d.name)}</button>' for d in others)
+    return ('<div class="focusbar dupe"><div class="wrap focusin">'
+            '<span class="fdot"></span><strong>Two ledgers, one conversation</strong>'
+            f'<span class="fnote">This conversation (<code>{e(sid[:8])}</code>) is also '
+            'claimed by the ledger below. Only one of them will receive new claims. '
+            'Unbind or delete the spare.</span>'
+            f'<span class="spacer"></span>{names}</div></div>')
+
+
 def siblings(conv):
     """Every conversation under the same PRD, for the switcher.
 
@@ -1763,8 +1797,11 @@ def siblings(conv):
         except SystemExit:
             continue
         cs = parse_comments(d / "comments.md")
+        nm = session_names(m["session"]) if m.get("session") else {}
         out.append({
             "slug": d.name, "title": m.get("title", d.name), "dir": str(d),
+            "session": m.get("session", ""), "conv": nm.get("label", ""),
+            "last": ago(nm.get("last") or nm.get("mtime")),
             "claims": len(cl),
             "open": sum(1 for c in cl if c["kind"] == "open"),
             "wrong": sum(1 for c in cs if c["status"] == "wrong"),
@@ -1848,8 +1885,15 @@ def conv_nav(convs, prd):
             badges += f'<span class="cnt op">{c["open"]} open</span>'
         if c["wrong"]:
             badges += f'<span class="cnt wr" title="marked wrong">{c["wrong"]}</span>'
+        # A pill used to say only what the ledger was called. Which Claude
+        # Code tab it belongs to is the thing people cannot otherwise see.
+        if c.get("conv"):
+            hint = c["conv"] + (f' \u00b7 last active {c["last"]}' if c.get("last") else "")
+        else:
+            hint = "Not bound to a conversation"
         tabs.append(f'<button class="ctab{on}"{aria} data-conv="{e(c["dir"])}" '
-                    f'data-slug="{e(c["slug"])}">{e(c["title"])}{badges}</button>')
+                    f'data-slug="{e(c["slug"])}" title="{e(hint)}">'
+                    f'{e(c["title"])}{badges}</button>')
     return ('<nav class="convs"><div class="wrap convsin">'
             f'<span class="convlbl">{e(prd)}</span>{"".join(tabs)}</div></nav>')
 
@@ -1935,6 +1979,7 @@ def build(meta, claims, comments, slug, disk_md, author, render_id, convs=None,
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
 <style>{CSS}</style>
 {conv_nav(convs or [], meta.get("project") or slug)}
+{dupe_banner(meta, convdir)}
 {focus_banner(mine, meta, n_you, n_cl)}
 <header class="top"><div class="wrap">
   <span class="eyebrow">{e(meta.get("project", ""))}{" &middot; " if meta.get("project") else ""}claim ledger &middot; {len(claims)} claims</span>
@@ -2168,6 +2213,74 @@ def session_meta(sid):
             "date": first_ts or "0000-00-00"}
 
 
+def session_names(sid, tail=1 << 20):
+    """What a conversation is actually called, for labelling a panel.
+
+    A transcript carries two names: `custom-title`, which is what the person
+    typed on the tab, and `ai-title`, which is generated. Both are re-emitted
+    throughout the file, so the tail is enough -- reading a 48 MB transcript
+    end to end to print one label is not.
+
+    Returns {} when the transcript is not in this container's volume.
+    """
+    f = SESSION_DIR / f"{sid}.jsonl"
+    if not f.exists():
+        return {}
+    size = f.stat().st_size
+    try:
+        with f.open("rb") as fh:
+            if size > tail:
+                fh.seek(size - tail)
+                fh.readline()            # drop the partial line at the seam
+            blob = fh.read().decode("utf-8", "replace")
+    except OSError:
+        return {}
+    got, last = {}, None
+    for line in blob.splitlines():
+        for mark, key, out in (('"custom-title"', "customTitle", "custom"),
+                               ('"ai-title"', "aiTitle", "ai")):
+            if mark in line:
+                try:
+                    v = json.loads(line).get(key)
+                except Exception:
+                    continue
+                if v:
+                    got[out] = str(v)
+        if '"timestamp"' in line:
+            try:
+                ts = json.loads(line).get("timestamp")
+            except Exception:
+                ts = None
+            if ts:
+                last = ts
+    got["label"] = got.get("custom") or got.get("ai") or sid[:8]
+    # The file's mtime is not when the conversation was last spoken in --
+    # a render, a cache write or a tool touching it all bump it, and a tab
+    # idle since yesterday then reads as "1h ago". The last message's own
+    # timestamp is what the person means by "last active".
+    got["last"] = _utc(last) if last else None
+    got["mtime"] = f.stat().st_mtime
+    got["size"] = size
+    return got
+
+
+def ago(ts):
+    """'21h ago' -- how stale a conversation is, in one short phrase.
+
+    Takes an epoch float or a datetime, so a transcript timestamp and a
+    file mtime can both be handed to it.
+    """
+    if not ts:
+        return ""
+    if hasattr(ts, "timestamp"):
+        ts = ts.timestamp()
+    d = max(0, time.time() - ts)
+    for n, unit in ((86400, "d"), (3600, "h"), (60, "m")):
+        if d >= n:
+            return "%d%s ago" % (d // n, unit)
+    return "just now"
+
+
 def known_sessions():
     """session id -> conversation dir, for every ledger already on disk."""
     out = {}
@@ -2178,6 +2291,29 @@ def known_sessions():
         if m:
             out[m.group(1)] = lg.parent
     return out
+
+
+def duplicate_sessions():
+    """session id -> the ledgers claiming it, where more than one does.
+
+    One conversation, one ledger. `ensure()` upholds that, but it is the only
+    caller of known_sessions(), and that dict is keyed by session id -- a
+    second ledger on the same conversation silently overwrites the first, so
+    whichever the glob yields last wins and the other stops receiving claims
+    while still looking current in the panel. Detecting it is the only way
+    anyone finds out.
+    """
+    seen = {}
+    if not PRDS.exists():
+        return {}
+    for lg in sorted(PRDS.glob(GLOB)):
+        try:
+            m = re.search(r"^session:\s*(\S+)", lg.read_text(), re.M)
+        except OSError:
+            continue
+        if m:
+            seen.setdefault(m.group(1), []).append(lg.parent)
+    return {k: v for k, v in seen.items() if len(v) > 1}
 
 
 def current_prd():
@@ -2431,7 +2567,17 @@ def main(argv):
     if argv[1] == "--new":
         if len(argv) < 3:
             sys.exit("usage: ledger.py --new [<group>/]<slug> [session-id]")
-        conv = scaffold(argv[2], argv[3] if len(argv) > 3 else None)
+        sid = argv[3] if len(argv) > 3 else None
+        # ensure() refuses to give a conversation a second ledger; --new went
+        # straight to scaffold() and did not, so a session could end up owned
+        # by two ledgers with only one of them receiving claims.
+        if sid:
+            owner = known_sessions().get(sid)
+            if owner:
+                sys.exit(f"  {sid[:8]} already has a ledger: {owner}\n"
+                         "  one conversation, one ledger -- open that one, or "
+                         "create this without a session id and bind it by hand")
+        conv = scaffold(argv[2], sid)
         out, claims, _ = render(conv, "angel")
         print(f"wrote {out}  ({len(claims)} placeholder claims)")
         print("Open it with: Ledger: review")

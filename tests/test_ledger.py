@@ -331,5 +331,138 @@ class Adoption(unittest.TestCase):
         self.assertIn("session: sid-123", (self.conv / "ledger.md").read_text())
 
 
+class Conversations(unittest.TestCase):
+    """A ledger names the conversation it belongs to, and only one does.
+
+    Two ledgers ended up on one four-month session. known_sessions() is keyed
+    by session id, so the second silently shadowed the first: the 42-claim
+    ledger stopped being the one ensure() resolved to, and nothing anywhere
+    said so because the panel showed a bare uuid.
+    """
+
+    SID = "9400fd2b-ab4c-4779-8125-f6cbec4bc128"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project = pathlib.Path(self.tmp.name)
+        self.led = load_ledger(self.project)
+        self.led.SESSION_DIR.mkdir(parents=True, exist_ok=True)
+        self.jsonl = self.led.SESSION_DIR / f"{self.SID}.jsonl"
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.led.SESSION_DIR, ignore_errors=True)
+        self.tmp.cleanup()
+
+    def _transcript(self, *records, pad=0):
+        import json
+        with self.jsonl.open("w") as fh:
+            for _ in range(pad):
+                fh.write(json.dumps({"type": "assistant", "message": {}}) + "\n")
+            for r in records:
+                fh.write(json.dumps(r) + "\n")
+
+    def _ledger(self, group, slug, session=None):
+        d = self.led.PRDS / group / slug
+        d.mkdir(parents=True)
+        fm = "---\ntitle: %s\n%s---\n\n### C1 decision\nA real claim.\n" % (
+            slug, f"session: {session}\n" if session else "")
+        (d / "ledger.md").write_text(fm)
+        return d
+
+    # -- naming ------------------------------------------------------
+    def test_custom_title_wins_over_ai_title(self):
+        self._transcript({"type": "ai-title", "aiTitle": "Form schema import"},
+                         {"type": "custom-title", "customTitle": "Architect: WaveForm"})
+        nm = self.led.session_names(self.SID)
+        self.assertEqual(nm["label"], "Architect: WaveForm")
+        self.assertEqual(nm["ai"], "Form schema import")
+
+    def test_ai_title_used_when_the_tab_was_never_renamed(self):
+        self._transcript({"type": "ai-title", "aiTitle": "Form schema import"})
+        self.assertEqual(self.led.session_names(self.SID)["label"], "Form schema import")
+
+    def test_falls_back_to_the_short_id(self):
+        self._transcript({"type": "assistant", "message": {}})
+        self.assertEqual(self.led.session_names(self.SID)["label"], self.SID[:8])
+
+    def test_missing_transcript_is_empty_not_an_error(self):
+        self.assertEqual(self.led.session_names("nope"), {})
+
+    def test_title_is_found_without_reading_the_whole_file(self):
+        """The real transcript is 48 MB; only the tail may be read."""
+        self._transcript({"type": "custom-title", "customTitle": "Architect: WaveForm"},
+                         pad=20000)
+        nm = self.led.session_names(self.SID, tail=4096)
+        self.assertEqual(nm["label"], "Architect: WaveForm")
+
+    def test_a_title_only_near_the_head_is_not_claimed_to_be_known(self):
+        """Guards the seam: a tail read must not mislabel, only under-label."""
+        import json
+        with self.jsonl.open("w") as fh:
+            fh.write(json.dumps({"type": "custom-title",
+                                 "customTitle": "Architect: WaveForm"}) + "\n")
+            for _ in range(20000):
+                fh.write(json.dumps({"type": "assistant", "message": {}}) + "\n")
+        self.assertEqual(self.led.session_names(self.SID, tail=4096)["label"],
+                         self.SID[:8])
+
+    # -- one conversation, one ledger --------------------------------
+    def test_no_duplicates_when_each_session_has_one_ledger(self):
+        self._ledger("unfiled", "a", self.SID)
+        self._ledger("unfiled", "b", "other-sid")
+        self.assertEqual(self.led.duplicate_sessions(), {})
+
+    def test_two_ledgers_on_one_session_are_reported(self):
+        a = self._ledger("unfiled", "2026-08-16-intake", self.SID)
+        b = self._ledger("unfiled", "2026-12-11-architect-waveform", self.SID)
+        dupes = self.led.duplicate_sessions()
+        self.assertEqual(sorted(d.name for d in dupes[self.SID]),
+                         sorted([a.name, b.name]))
+
+    def test_known_sessions_silently_collapses_the_duplicate(self):
+        """Why duplicate_sessions() has to exist: this is the shadowing."""
+        self._ledger("unfiled", "2026-08-16-intake", self.SID)
+        self._ledger("unfiled", "2026-12-11-architect-waveform", self.SID)
+        self.assertEqual(len(self.led.known_sessions()), 1)
+
+    def test_unbound_ledgers_are_never_duplicates_of_each_other(self):
+        self._ledger("unfiled", "a")
+        self._ledger("unfiled", "b")
+        self.assertEqual(self.led.duplicate_sessions(), {})
+
+    def test_banner_names_the_other_ledger(self):
+        a = self._ledger("unfiled", "2026-08-16-intake", self.SID)
+        self._ledger("unfiled", "2026-12-11-architect-waveform", self.SID)
+        html = self.led.dupe_banner({"session": self.SID}, str(a))
+        self.assertIn("2026-12-11-architect-waveform", html)
+        self.assertNotIn("2026-08-16-intake", html)
+
+    def test_no_banner_when_the_conversation_is_uniquely_claimed(self):
+        a = self._ledger("unfiled", "2026-08-16-intake", self.SID)
+        self.assertEqual(self.led.dupe_banner({"session": self.SID}, str(a)), "")
+
+    def test_new_refuses_a_session_that_already_has_a_ledger(self):
+        self._ledger("unfiled", "2026-08-16-intake", self.SID)
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "ledger.py"),
+             "--new", "unfiled/second", self.SID],
+            capture_output=True, text=True,
+            env={**os.environ, "LEDGER_ROOT": str(self.project)})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("already has a ledger", r.stdout + r.stderr)
+        self.assertFalse((self.led.PRDS / "unfiled" / "second").exists())
+
+    def test_new_still_works_for_a_fresh_session(self):
+        r = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "ledger.py"),
+             "--new", "unfiled/first", self.SID],
+            capture_output=True, text=True,
+            env={**os.environ, "LEDGER_ROOT": str(self.project)})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"session: {self.SID}",
+                      (self.led.PRDS / "unfiled" / "first" / "ledger.md").read_text())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
