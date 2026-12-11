@@ -28,9 +28,9 @@ C23 risk        The gradeslam-api copy has no owner
 
 ![The panel, the Claude chat and the comment threads, all in one VS Code window](docs/vscode.png)
 
-  *Panel on the left, Claude on the right, and every comment on `ledger.md`
-  in VS Code's own Comments view at the bottom — so threads are navigable
-  from the editor as well as the panel.*
+  *One window: the ledger panel on the left, Claude on the right, and every
+  comment on `ledger.md` in VS Code's own Comments view along the bottom —
+  so a thread is reachable from the editor as well as the panel.*
 
 - **It goes both ways.** Your comments land in a file Claude reads and acts
   on; its replies land back on the same claim. Not a report you read — a
