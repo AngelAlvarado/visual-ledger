@@ -45,13 +45,27 @@ because something shipped broken:
   and invokes every command, because `node --check` only parses and a
   function that is called but never defined is a runtime error. That one
   shipped twice.
+- `tests/` — unit tests for the renderer and the dictation helper. Every
+  case corresponds to a bug that shipped: the window-seam duplicate, the
+  timezone that made every artifact look stale, the path traversal in an
+  image reference, the layout resolution order.
+
+`bash scripts/test.sh` runs all four.
 
 Each was verified by mutation: break the fix, confirm the test fails.
 
 ## What this does not claim
 
-There is no CI. The tests are run by hand. Coverage is of the specific
-failures that occurred, not of the surface area.
+Coverage is of the specific failures that occurred, not of the surface
+area. There are 37 unit tests and four suites, and they exist because
+something broke -- not because a number was being chased. Whole features
+have no direct test: the dictation backends need a microphone, the panel's
+interaction needs an editor, and neither is exercised by CI.
+
+CI runs on every push and pull request (`.github/workflows/ci.yml`) across
+Python 3.9 and 3.12, with no `pip install` or `npm install` in it. That
+absence is deliberate: the day CI needs a dependency is the day the
+"stdlib only" claim in the README has quietly stopped being true.
 
 The hooks ship disabled because an early version hung conversations and the
 cause was never found. The Anthropic dictation backend talks to an

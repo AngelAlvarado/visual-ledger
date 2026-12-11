@@ -1,5 +1,7 @@
 # Visual Ledger
 
+[![CI](https://github.com/AngelAlvarado/visual-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/AngelAlvarado/visual-ledger/actions/workflows/ci.yml)
+
 **Every claim Claude makes, as one line you can mark wrong in four words.**
 
 Long replies hide the sentences that matter. A bad assumption buried in
@@ -124,6 +126,8 @@ so `plugin update` only pulls when that number has moved.
   (faster-whisper, no account) or hosted.
 - **[Try it without installing](docs/demo.html)** — that same page, rendered.
   Download and open it in a browser; read-only, but it is the real thing.
+- **[Tests](scripts/test.sh)** — `bash scripts/test.sh` runs all four suites.
+  No dependencies; CI runs the same ones on 3.9 and 3.12.
 - **[How this was built](docs/how-this-was-built.md)** — written entirely by
   Claude, and what was done to make that trustworthy.
 - **[Reference](docs/reference.md)** — commands, where ledgers live, writing a

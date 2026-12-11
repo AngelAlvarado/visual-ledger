@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The renderer is stdlib-only and claims to work on 3.9+; the
+        # extension's helper declares requires-python >=3.9. Test the floor
+        # and something current, so a 3.12-ism cannot slip in unnoticed.
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      # No pip install, no npm install. If this step ever needs one, the
+      # "stdlib only" promise in the README has quietly stopped being true.
+      - name: Show what we are testing with
+        run: |
+          python3 --version
+          node --version
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Renderer self-test
+        run: python3 scripts/ledger.py --selftest
+
+      - name: Page harness
+        run: |
+          tmp=$(mktemp -d)
+          mkdir -p "$tmp/.git"
+          LEDGER_ROOT="$tmp" python3 scripts/ledger.py --new ci/smoke
+          node scripts/test_page.js "$tmp/.claude/ledgers/ci/smoke/index.html"
+
+      - name: Extension smoke test
+        run: node scripts/test_extension.js
+
+      - name: Plugin manifest is valid JSON
+        run: |
+          python3 -c "import json;json.load(open('.claude-plugin/plugin.json'))"
+          python3 -c "import json;json.load(open('.claude-plugin/marketplace.json'))"
+          python3 -c "import json;json.load(open('scripts/vscode-extension/package.json'))"
+
+      - name: Shell scripts parse
+        run: bash -n scripts/install-extension.sh && bash -n scripts/test.sh
+
+      # The extension and the plugin are versioned separately and both are
+      # easy to forget. This does not police the numbers, it just prints
+      # them, so a release that forgot one is visible in the log.
+      - name: Versions
+        run: |
+          python3 -c "import json;print('plugin   ', json.load(open('.claude-plugin/plugin.json'))['version'])"
+          python3 -c "import json;print('extension', json.load(open('scripts/vscode-extension/package.json'))['version'])"
