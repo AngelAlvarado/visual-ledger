@@ -395,7 +395,7 @@ def parse_comments(path):
 
 # ------------------------------------------------------------------ tiny md
 def md(s):
-    """Inline-only markdown: code, bold, links. Claims are one paragraph.
+    r"""Inline-only markdown: code, bold, links. Claims are one paragraph.
 
     Every quantifier here is BOUNDED and newline-anchored, which is not
     cosmetic. These ran as `[^\]]+` and friends, and on a transcript turn

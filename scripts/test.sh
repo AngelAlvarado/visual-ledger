@@ -3,7 +3,7 @@
 #
 #   bash scripts/test.sh
 #
-# Four suites, because the code spans three runtimes and a browser-shaped
+# Five suites, because the code spans three runtimes and a browser-shaped
 # page. No dependencies beyond python3 and node: the renderer is stdlib
 # Python, the page harness is a shim DOM, and the extension is loaded
 # against a stubbed editor.
@@ -17,6 +17,10 @@ run() {
 }
 
 run "unit tests (python)" python3 -m unittest discover -s tests -q
+
+# Warnings the other suites never look at. An invalid escape sequence is a
+# warning now and a SyntaxError on some future Python.
+run "sources compile clean" python3 scripts/check_compile.py
 
 # block_md cannot loop forever. Separate from the unit tests because it
 # needs a wall-clock alarm, which unittest does not express well.

@@ -11,24 +11,32 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         # The renderer is stdlib-only and claims to work on 3.9+; the
         # extension's helper declares requires-python >=3.9. Test the floor
-        # and something current, so a 3.12-ism cannot slip in unnoticed.
-        python: ["3.9", "3.12"]
+        # and something current, so a 3.13-ism cannot slip in unnoticed.
+        #
+        # The floor pins its image: setup-python has no 3.9 build for the
+        # image ubuntu-latest currently resolves to, so that job fails
+        # before running a line of the suite.
+        include:
+          - python: "3.9"
+            runner: ubuntu-24.04
+          - python: "3.13"
+            runner: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "22"
 
       # No pip install, no npm install. If this step ever needs one, the
       # "stdlib only" promise in the README has quietly stopped being true.
@@ -39,6 +47,12 @@ jobs:
 
       - name: Unit tests
         run: python3 -m unittest discover -s tests -v
+
+      # An invalid escape sequence in a string is a warning today and a
+      # SyntaxError in a future Python. This compiles the tree with warnings
+      # fatal, so it fails here rather than on someone's machine.
+      - name: Sources compile without warnings
+        run: python3 scripts/check_compile.py
 
       - name: Renderer self-test
         run: python3 scripts/ledger.py --selftest
